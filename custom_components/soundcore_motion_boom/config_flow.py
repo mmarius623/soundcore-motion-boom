@@ -141,9 +141,12 @@ class SoundcoreConfigFlow(ConfigFlow, domain=DOMAIN):
                     error = str(err)
                     errors["base"] = "ble_failed"
                     _LOGGER.warning(
-                        "Verbindung zu %s fehlgeschlagen: %s; Dienste: %s",
+                        "Verbindung zu %s fehlgeschlagen: %s; Versuche: %s;"
+                        " Empfangen: %s; Dienste: %s",
                         address,
                         err,
+                        client.probe_log,
+                        list(client.recent_raw),
                         transport.details,
                     )
                 else:

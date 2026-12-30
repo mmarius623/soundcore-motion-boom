@@ -36,6 +36,13 @@ class Transport(ABC):
 
     def __init__(self) -> None:
         self.details: dict[str, Any] = {}
+        # BLE kennt Schreiben mit und ohne Bestätigung; der Client probiert beides.
+        self.write_modes: tuple[bool, ...] = (True,)
+        self.confirm_writes = True
+
+    async def read_reply(self) -> bytes | None:
+        """Antwortkanal direkt auslesen, wo das möglich ist."""
+        return None
 
     def unreachable_reason(self) -> str | None:
         """Grund, warum ein Versuch gerade zwecklos wäre."""
@@ -129,6 +136,7 @@ class BleTransport(Transport):
         self._name = name
         self._client: BleakClient | None = None
         self._write_char: BleakGATTCharacteristic | None = None
+        self._notify_char: BleakGATTCharacteristic | None = None
         self._closing: asyncio.Task[None] | None = None
 
     def unreachable_reason(self) -> str | None:
@@ -183,6 +191,16 @@ class BleTransport(Transport):
                 raise TransportError(
                     "Kein Soundcore-Steuerdienst über Bluetooth LE gefunden"
                 )
+            properties = self._write_char.properties
+            self.write_modes = tuple(
+                confirm
+                for confirm, name in (
+                    (True, "write"),
+                    (False, "write-without-response"),
+                )
+                if name in properties
+            )
+            self._notify_char = notify
             self._client = client
             await client.start_notify(notify, lambda _, data: on_data(bytes(data)))
         except BaseException as err:
@@ -201,10 +219,22 @@ class BleTransport(Transport):
             await self._client.write_gatt_char(
                 self._write_char,
                 data,
-                response="write-without-response" not in self._write_char.properties,
+                response=self.confirm_writes,
             )
         except (BleakError, TimeoutError) as err:
             raise TransportError(f"Senden fehlgeschlagen: {err}") from err
+
+    async def read_reply(self) -> bytes | None:
+        """Den Benachrichtigungskanal direkt auslesen."""
+        if self._client is None or self._notify_char is None:
+            return None
+        if "read" not in self._notify_char.properties:
+            return None
+        try:
+            return bytes(await self._client.read_gatt_char(self._notify_char))
+        except (BleakError, TimeoutError) as err:
+            _LOGGER.debug("Lesen: %s", err)
+            return None
 
     def close(self) -> None:
         """Verbindung im Hintergrund trennen."""

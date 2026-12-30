@@ -31,6 +31,8 @@ class SoundcoreClient:
         self._checksum = False
         self.state: SpeakerState | None = None
         self.last_state_body: bytes | None = None
+        self.recent_raw: deque[str] = deque(maxlen=20)
+        self.probe_log: list[str] = []
         self.recent_frames: deque[tuple[int, int]] = deque(maxlen=20)
 
     @property
@@ -49,6 +51,7 @@ class SoundcoreClient:
             if self.connected:
                 return
             self._reader = FrameReader()
+            self.probe_log.clear()
             try:
                 await self.transport.open(self._received, self._closed)
             except TransportError as err:
@@ -61,18 +64,47 @@ class SoundcoreClient:
                 raise
 
     async def _handshake(self) -> None:
-        """Herausfinden, ob das Gerät mit oder ohne Prüfsumme spricht."""
-        for checksum in (False, True):
-            self._checksum = checksum
-            try:
-                frame = await self._request(protocol.CMD_STATE)
-            except SoundcoreError:
-                if not self.connected or checksum:
-                    raise
-                continue
-            self._checksum = protocol.uses_checksum(frame)
-            self._apply_state(frame)
-            return
+        """Herausfinden, welche Schreibweise das Gerät versteht."""
+        for confirm in self.transport.write_modes:
+            self.transport.confirm_writes = confirm
+            for checksum in (False, True):
+                self._checksum = checksum
+                try:
+                    frame = await self._request(protocol.CMD_STATE, attempts=2)
+                except SoundcoreError as err:
+                    if not self.connected:
+                        raise
+                    self._note(confirm, checksum, str(err))
+                    continue
+                self._checksum = protocol.uses_checksum(frame)
+                self._apply_state(frame)
+                return
+        await self._probe()
+        raise SoundcoreError("Verbunden, aber keine Antwort auf die Statusabfrage")
+
+    async def _probe(self) -> None:
+        """Mit weiteren reinen Leseabfragen Daten für die Fehlersuche sammeln."""
+        for command in (protocol.CMD_BATTERY_LEVEL, protocol.CMD_DEVICE_INFO):
+            for confirm in self.transport.write_modes:
+                self.transport.confirm_writes = confirm
+                for checksum in (False, True):
+                    self._checksum = checksum
+                    try:
+                        await self._request(command, attempts=1)
+                        result = "Antwort"
+                    except SoundcoreError as err:
+                        if not self.connected:
+                            raise
+                        result = str(err)
+                    self._note(confirm, checksum, f"{command:04x}: {result}")
+        if (data := await self.transport.read_reply()) is not None:
+            self.probe_log.append(f"Direkt gelesen: {protocol.redact(data) or 'leer'}")
+
+    def _note(self, confirm: bool, checksum: bool, text: str) -> None:
+        self.probe_log.append(
+            f"{'mit' if confirm else 'ohne'} Bestätigung,"
+            f" {'mit' if checksum else 'ohne'} Prüfsumme: {text}"
+        )
 
     def close(self) -> None:
         """Verbindung beenden."""
@@ -91,6 +123,7 @@ class SoundcoreClient:
         self._on_change()
 
     def _received(self, data: bytes) -> None:
+        self.recent_raw.append(protocol.redact(data))
         for frame in self._reader.feed(data):
             self._handle(frame)
 
@@ -124,13 +157,15 @@ class SoundcoreClient:
         self.last_state_body = self._strip(frame)
         self.state = protocol.parse_state(self.last_state_body)
 
-    async def _request(self, command: int, body: bytes = b"") -> Frame:
+    async def _request(
+        self, command: int, body: bytes = b"", attempts: int = ATTEMPTS
+    ) -> Frame:
         async with self._lock:
             packet = protocol.build_frame(command, body, checksum=self._checksum)
             future: asyncio.Future[Frame] = asyncio.get_running_loop().create_future()
             self._pending = (command, future)
             try:
-                for _ in range(ATTEMPTS):
+                for _ in range(attempts):
                     if not self._open:
                         raise SoundcoreError("Nicht verbunden")
                     try:

@@ -13,12 +13,15 @@ import re
 
 OUTBOUND = bytes.fromhex("08ee000000")
 INBOUND = bytes.fromhex("09ff000001")
+# Beim Lesen zählen nur die ersten zwei Bytes, falls ein Modell die übrigen ändert.
+_INBOUND_START = INBOUND[:2]
 HEADER_LEN = 9
 MAX_FRAME_LEN = 1024
 
 CMD_STATE = 0x0101
 CMD_BATTERY_LEVEL = 0x0103
 CMD_BATTERY_CHARGING = 0x0104
+CMD_DEVICE_INFO = 0x0109
 CMD_SET_VOLUME = 0x0181
 CMD_SET_AUTO_POWER_OFF = 0x0183
 CMD_POWER_OFF = 0x0185
@@ -83,10 +86,10 @@ class FrameReader:
         self._buffer += data
         frames: list[Frame] = []
         while True:
-            start = self._buffer.find(INBOUND)
+            start = self._buffer.find(_INBOUND_START)
             if start < 0:
                 # Ein angefangener Header am Ende muss erhalten bleiben.
-                del self._buffer[: max(0, len(self._buffer) - len(INBOUND) + 1)]
+                del self._buffer[: max(0, len(self._buffer) - len(_INBOUND_START) + 1)]
                 return frames
             del self._buffer[:start]
             if len(self._buffer) < HEADER_LEN:
@@ -107,6 +110,16 @@ class FrameReader:
                     and sum(raw[:-1]) & 0xFF == raw[-1],
                 )
             )
+
+
+def redact(data: bytes) -> str:
+    """Hex-Darstellung, in der die Seriennummer (lange Zeichenkette) fehlt."""
+    # Firmware "12.34" direkt davor bleibt stehen.
+    return re.sub(
+        rb"(\.\d\d)?([0-9A-Za-z]{8,})",
+        lambda match: (match[1] or b"") + b"*" * len(match[2]),
+        data,
+    ).hex(" ")
 
 
 def uses_checksum(frame: Frame) -> bool:

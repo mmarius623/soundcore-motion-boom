@@ -1,22 +1,12 @@
 """Diagnosedaten, um das Protokoll der Motion Boom zu bestätigen."""
 
-import re
 from typing import Any
 
 from homeassistant.core import HomeAssistant
 
 from .const import CONF_TRANSPORT, TRANSPORT_CLASSIC
 from .coordinator import SoundcoreConfigEntry
-
-
-def _redact(body: bytes) -> str:
-    """Seriennummer (lange Zeichenkette) unkenntlich machen, Rest als Hex."""
-    # Firmware "12.34" direkt davor bleibt stehen.
-    return re.sub(
-        rb"(\.\d\d)?([0-9A-Za-z]{8,})",
-        lambda match: (match[1] or b"") + b"*" * len(match[2]),
-        body,
-    ).hex(" ")
+from .protocol import redact
 
 
 async def async_get_config_entry_diagnostics(
@@ -36,7 +26,7 @@ async def async_get_config_entry_diagnostics(
         "last_error": (coordinator.last_error or "").replace(
             coordinator.address, "**"
         ),
-        "state_body_hex": _redact(client.last_state_body)
+        "state_body_hex": redact(client.last_state_body)
         if client.last_state_body
         else None,
         "state": {
@@ -49,6 +39,8 @@ async def async_get_config_entry_diagnostics(
         }
         if state
         else None,
+        "probe_log": client.probe_log,
+        "recent_raw": list(client.recent_raw),
         "recent_frames": [
             {"command": f"{command:04x}", "body_length": length}
             for command, length in client.recent_frames
