@@ -1,0 +1,13 @@
+{
+  "domain": "soundcore_motion_boom",
+  "name": "Soundcore Motion Boom",
+  "after_dependencies": ["bluetooth"],
+  "codeowners": ["@mmarius623"],
+  "config_flow": true,
+  "documentation": "https://github.com/mmarius623/soundcore-motion-boom",
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/mmarius623/soundcore-motion-boom/issues",
+  "requirements": ["dbus-fast>=2.24.0"],
+  "version": "0.1.0"
+}

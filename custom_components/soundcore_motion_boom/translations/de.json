@@ -1,0 +1,70 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Lautsprecher suchen",
+        "description": "Schalte den Lautsprecher ein und drücke seine Bluetooth-Taste, bis er im Kopplungsmodus ist. Trenne ihn vorher vom Handy. Die Suche dauert etwa 12 Sekunden."
+      },
+      "select": {
+        "title": "Lautsprecher auswählen",
+        "description": "Fehlt der Lautsprecher, kannst du seine Bluetooth-Adresse eintippen.",
+        "data": {
+          "address": "Lautsprecher"
+        }
+      }
+    },
+    "error": {
+      "bluetooth_unavailable": "Bluetooth ist nicht verfügbar. Details stehen im Protokoll.",
+      "invalid_address": "Das ist keine gültige Adresse (Beispiel: AA:BB:CC:DD:EE:FF).",
+      "not_found": "Lautsprecher nicht gefunden. Ist er im Kopplungsmodus?",
+      "pairing_failed": "Kopplung fehlgeschlagen. Kopplungsmodus neu starten und noch einmal versuchen."
+    },
+    "abort": {
+      "already_configured": "Der Lautsprecher ist bereits eingerichtet."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Einstellungen",
+        "data": {
+          "max_volume": "Lautstärkestufen"
+        },
+        "data_description": {
+          "max_volume": "Stufe bei voller Lautstärke. Der richtige Wert steht in den Diagnosedaten, wenn der Lautsprecher ganz laut gestellt ist."
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "battery": {
+        "name": "Akku"
+      },
+      "firmware": {
+        "name": "Firmware"
+      }
+    },
+    "binary_sensor": {
+      "charging": {
+        "name": "Lädt"
+      }
+    },
+    "switch": {
+      "connection": {
+        "name": "Verbindung"
+      }
+    },
+    "select": {
+      "auto_power_off": {
+        "name": "Automatisch ausschalten",
+        "state": {
+          "5": "5 Minuten",
+          "10": "10 Minuten",
+          "30": "30 Minuten",
+          "60": "60 Minuten"
+        }
+      }
+    }
+  }
+}

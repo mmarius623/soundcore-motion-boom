@@ -1,0 +1,70 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Find speaker",
+        "description": "Turn the speaker on and press its Bluetooth button to enter pairing mode. Disconnect it from your phone first. The search takes about 12 seconds."
+      },
+      "select": {
+        "title": "Select speaker",
+        "description": "If the speaker is missing, you can type its Bluetooth address.",
+        "data": {
+          "address": "Speaker"
+        }
+      }
+    },
+    "error": {
+      "bluetooth_unavailable": "Bluetooth is unavailable. See the log for details.",
+      "invalid_address": "This is not a valid address (example: AA:BB:CC:DD:EE:FF).",
+      "not_found": "Speaker not found. Is it in pairing mode?",
+      "pairing_failed": "Pairing failed. Restart pairing mode and try again."
+    },
+    "abort": {
+      "already_configured": "The speaker is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Settings",
+        "data": {
+          "max_volume": "Volume steps"
+        },
+        "data_description": {
+          "max_volume": "Step at full volume. Diagnostics shows the right value when the speaker is at maximum volume."
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "battery": {
+        "name": "Battery"
+      },
+      "firmware": {
+        "name": "Firmware"
+      }
+    },
+    "binary_sensor": {
+      "charging": {
+        "name": "Charging"
+      }
+    },
+    "switch": {
+      "connection": {
+        "name": "Connection"
+      }
+    },
+    "select": {
+      "auto_power_off": {
+        "name": "Auto power off",
+        "state": {
+          "5": "5 minutes",
+          "10": "10 minutes",
+          "30": "30 minutes",
+          "60": "60 minutes"
+        }
+      }
+    }
+  }
+}
