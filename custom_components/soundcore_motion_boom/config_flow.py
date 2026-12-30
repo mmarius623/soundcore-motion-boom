@@ -21,7 +21,7 @@ from .coordinator import SoundcoreConfigEntry, get_bluez
 
 _LOGGER = logging.getLogger(__name__)
 
-SCAN_SECONDS = 12
+SCAN_SECONDS = 25
 MAC = re.compile(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}")
 
 
@@ -55,12 +55,20 @@ class SoundcoreConfigFlow(ConfigFlow, domain=DOMAIN):
                 self._devices = {
                     dev.address: dev
                     for dev in sorted(
-                        found, key=lambda dev: (not dev.is_soundcore, dev.name)
+                        found,
+                        key=lambda dev: (
+                            not dev.is_soundcore,
+                            not dev.is_audio,
+                            dev.name,
+                        ),
                     )
-                    if (dev.is_audio or dev.is_soundcore)
+                    # Eine Geräteklasse haben nur Geräte mit klassischem Bluetooth.
+                    if (dev.device_class or dev.is_soundcore)
                     and dev.address not in configured
                 }
-                return await self.async_step_select()
+                if self._devices:
+                    return await self.async_step_select()
+                errors["base"] = "no_devices"
         return self.async_show_form(step_id="user", errors=errors)
 
     async def async_step_select(

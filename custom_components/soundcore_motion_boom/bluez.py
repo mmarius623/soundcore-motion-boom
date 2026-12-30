@@ -10,6 +10,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 import logging
 import os
+import time
 from typing import Any
 
 from dbus_fast import BusType, DBusError, Message, MessageType, Variant
@@ -239,7 +240,7 @@ class BluezManager:
         started = []
         try:
             for path in adapters:
-                with suppress(BluezError):
+                try:
                     await self._call(
                         path,
                         ADAPTER,
@@ -249,11 +250,26 @@ class BluezManager:
                     )
                     await self._call(path, ADAPTER, "StartDiscovery")
                     started.append(path)
+                except BluezError as err:
+                    _LOGGER.warning("Suche auf %s nicht möglich: %s", path, err)
             if not started:
                 raise BluezError("Die Suche konnte nicht gestartet werden")
-            await asyncio.sleep(seconds)
             # Vor dem Stoppen lesen: Danach verwirft BlueZ ungekoppelte Geräte.
-            return await self.devices()
+            deadline = time.monotonic() + seconds
+            while True:
+                await asyncio.sleep(min(2, seconds))
+                devices = await self.devices()
+                if time.monotonic() >= deadline or any(
+                    dev.is_soundcore and not dev.paired for dev in devices
+                ):
+                    break
+            _LOGGER.info(
+                "Suche auf %s beendet: %d Geräte, davon klassisches Bluetooth: %s",
+                started,
+                len(devices),
+                [dev.name for dev in devices if dev.device_class] or "keine",
+            )
+            return devices
         finally:
             for path in started:
                 with suppress(BluezError):

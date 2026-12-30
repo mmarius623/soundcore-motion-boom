@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Find speaker",
-        "description": "Turn the speaker on and press its Bluetooth button to enter pairing mode. Disconnect it from your phone first. The search takes about 12 seconds."
+        "description": "Turn the speaker on and press its Bluetooth button to enter pairing mode. Disconnect it from your phone first. The search takes up to 25 seconds."
       },
       "select": {
         "title": "Select speaker",
@@ -17,7 +17,8 @@
       "bluetooth_unavailable": "Bluetooth is unavailable. See the log for details.",
       "invalid_address": "This is not a valid address (example: AA:BB:CC:DD:EE:FF).",
       "not_found": "Speaker not found. Is it in pairing mode?",
-      "pairing_failed": "Pairing failed. Restart pairing mode and try again."
+      "pairing_failed": "Pairing failed. Restart pairing mode and try again.",
+      "no_devices": "No classic Bluetooth device found. Is the speaker in pairing mode, disconnected from your phone and close to the Home Assistant machine? ESPHome proxies are not sufficient. Submit to search again."
     },
     "abort": {
       "already_configured": "The speaker is already configured."

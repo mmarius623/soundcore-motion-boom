@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Lautsprecher suchen",
-        "description": "Schalte den Lautsprecher ein und drücke seine Bluetooth-Taste, bis er im Kopplungsmodus ist. Trenne ihn vorher vom Handy. Die Suche dauert etwa 12 Sekunden."
+        "description": "Schalte den Lautsprecher ein und drücke seine Bluetooth-Taste, bis er im Kopplungsmodus ist. Trenne ihn vorher vom Handy. Die Suche dauert bis zu 25 Sekunden."
       },
       "select": {
         "title": "Lautsprecher auswählen",
@@ -17,7 +17,8 @@
       "bluetooth_unavailable": "Bluetooth ist nicht verfügbar. Details stehen im Protokoll.",
       "invalid_address": "Das ist keine gültige Adresse (Beispiel: AA:BB:CC:DD:EE:FF).",
       "not_found": "Lautsprecher nicht gefunden. Ist er im Kopplungsmodus?",
-      "pairing_failed": "Kopplung fehlgeschlagen. Kopplungsmodus neu starten und noch einmal versuchen."
+      "pairing_failed": "Kopplung fehlgeschlagen. Kopplungsmodus neu starten und noch einmal versuchen.",
+      "no_devices": "Kein Gerät mit klassischem Bluetooth gefunden. Ist die Box im Kopplungsmodus, vom Handy getrennt und nah am Home-Assistant-Rechner? ESPHome-Proxys reichen nicht aus. Zum erneuten Suchen auf Absenden tippen."
     },
     "abort": {
       "already_configured": "Der Lautsprecher ist bereits eingerichtet."
