@@ -4,14 +4,10 @@ import asyncio
 from collections import deque
 from collections.abc import Callable
 from dataclasses import replace
-import logging
-import os
 
 from . import protocol
-from .bluez import BluezError, BluezManager
 from .protocol import Frame, FrameReader, SpeakerState
-
-_LOGGER = logging.getLogger(__name__)
+from .transport import Transport, TransportError
 
 ATTEMPTS = 3
 REPLY_TIMEOUT = 1.0
@@ -22,29 +18,25 @@ class SoundcoreError(Exception):
 
 
 class SoundcoreClient:
-    """Steuert einen Lautsprecher über den RFCOMM-Kanal."""
+    """Steuert einen Lautsprecher über einen beliebigen Transport."""
 
-    def __init__(
-        self, bluez: BluezManager, address: str, on_change: Callable[[], None]
-    ) -> None:
-        self._bluez = bluez
-        self._address = address
+    def __init__(self, transport: Transport, on_change: Callable[[], None]) -> None:
+        self.transport = transport
         self._on_change = on_change
-        self._fd: int | None = None
-        self._uuid: str | None = None
+        self._open = False
         self._reader = FrameReader()
         self._lock = asyncio.Lock()
+        self._connect_lock = asyncio.Lock()
         self._pending: tuple[int, asyncio.Future[Frame]] | None = None
         self._checksum = False
         self.state: SpeakerState | None = None
-        self.uuid: str | None = None
         self.last_state_body: bytes | None = None
         self.recent_frames: deque[tuple[int, int]] = deque(maxlen=20)
 
     @property
     def connected(self) -> bool:
         """Ob der Steuerkanal offen ist."""
-        return self._fd is not None
+        return self._open
 
     @property
     def checksum(self) -> bool:
@@ -53,22 +45,20 @@ class SoundcoreClient:
 
     async def connect(self) -> None:
         """Kanal öffnen und Status lesen."""
-        if self.connected:
-            return
-        try:
-            fd, uuid = await self._bluez.open_channel(self._address)
-        except BluezError as err:
-            raise SoundcoreError(str(err)) from err
-        os.set_blocking(fd, False)
-        self._fd = fd
-        self._uuid = self.uuid = uuid
-        self._reader = FrameReader()
-        asyncio.get_running_loop().add_reader(fd, self._readable)
-        try:
-            await self._handshake()
-        except BaseException:
-            self.close()
-            raise
+        async with self._connect_lock:
+            if self.connected:
+                return
+            self._reader = FrameReader()
+            try:
+                await self.transport.open(self._received, self._closed)
+            except TransportError as err:
+                raise SoundcoreError(str(err)) from err
+            self._open = True
+            try:
+                await self._handshake()
+            except BaseException:
+                self.close()
+                raise
 
     async def _handshake(self) -> None:
         """Herausfinden, ob das Gerät mit oder ohne Prüfsumme spricht."""
@@ -85,32 +75,22 @@ class SoundcoreClient:
             return
 
     def close(self) -> None:
-        """Kanal schließen."""
-        if self._fd is None:
-            return
-        fd, self._fd = self._fd, None
-        asyncio.get_running_loop().remove_reader(fd)
-        os.close(fd)
-        if self._uuid is not None:
-            self._bluez.release_channel(self._uuid)
-            self._uuid = None
+        """Verbindung beenden."""
+        self.transport.close()
+        self._reset()
+
+    def _reset(self) -> None:
+        self._open = False
         self.state = None
         if self._pending is not None and not self._pending[1].done():
             self._pending[1].set_exception(SoundcoreError("Verbindung getrennt"))
 
-    def _readable(self) -> None:
-        assert self._fd is not None
-        try:
-            data = os.read(self._fd, 4096)
-        except BlockingIOError:
-            return
-        except OSError as err:
-            _LOGGER.debug("Lesefehler: %s", err)
-            data = b""
-        if not data:
-            self.close()
-            self._on_change()
-            return
+    def _closed(self) -> None:
+        """Die Gegenseite hat getrennt."""
+        self._reset()
+        self._on_change()
+
+    def _received(self, data: bytes) -> None:
         for frame in self._reader.feed(data):
             self._handle(frame)
 
@@ -151,12 +131,12 @@ class SoundcoreClient:
             self._pending = (command, future)
             try:
                 for _ in range(ATTEMPTS):
-                    if self._fd is None:
+                    if not self._open:
                         raise SoundcoreError("Nicht verbunden")
                     try:
-                        os.write(self._fd, packet)
-                    except OSError as err:
-                        raise SoundcoreError(f"Senden fehlgeschlagen: {err}") from err
+                        await self.transport.write(packet)
+                    except TransportError as err:
+                        raise SoundcoreError(str(err)) from err
                     done, _pending = await asyncio.wait(
                         [future], timeout=REPLY_TIMEOUT
                     )

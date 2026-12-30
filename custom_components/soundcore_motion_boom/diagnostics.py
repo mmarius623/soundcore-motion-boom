@@ -5,6 +5,7 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 
+from .const import CONF_TRANSPORT, TRANSPORT_CLASSIC
 from .coordinator import SoundcoreConfigEntry
 
 
@@ -27,7 +28,9 @@ async def async_get_config_entry_diagnostics(
     state = client.state
     return {
         "connected": client.connected,
-        "service_uuid": client.uuid,
+        "transport": entry.data.get(CONF_TRANSPORT, TRANSPORT_CLASSIC),
+        "transport_details": client.transport.details,
+        "unreachable_reason": client.transport.unreachable_reason(),
         "checksum": client.checksum,
         "max_volume": coordinator.max_volume,
         "last_error": (coordinator.last_error or "").replace(

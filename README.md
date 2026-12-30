@@ -15,22 +15,25 @@ Koppelt die Anker Soundcore Motion Boom (A3118) per Bluetooth und steuert sie lo
 
 ## Voraussetzungen
 
-- Home Assistant OS, oder Container/Core unter Linux mit BlueZ. Beim Container muss `/run/dbus` eingebunden sein.
-- Ein Bluetooth-Adapter direkt am Home-Assistant-Rechner, der klassisches Bluetooth kann. **ESPHome-Bluetooth-Proxys reichen nicht**, sie können nur Bluetooth LE.
-- Getestet mit Home Assistant 2026.10.4.
+Einer von zwei Wegen:
+
+- **Bluetooth-Gateways (empfohlen):** ESPHome-Bluetooth-Proxy mit aktiven Verbindungen (`bluetooth_proxy: active: true`). Shelly-Geräte empfangen nur und können nicht verbinden.
+- **Bluetooth direkt am Home-Assistant-Rechner:** klassisches Bluetooth, Linux mit BlueZ. Beim Container muss `/run/dbus` eingebunden sein.
+
+Getestet mit Home Assistant 2026.10.4.
 
 ## Installation
 
 1. In HACS über das Drei-Punkte-Menü **Benutzerdefinierte Repositories** öffnen, `https://github.com/mmarius623/soundcore-motion-boom` als Typ **Integration** hinzufügen und herunterladen. Ohne HACS: den Ordner `custom_components/soundcore_motion_boom` nach `/config/custom_components/` kopieren.
 2. Home Assistant neu starten.
-3. Lautsprecher vom Handy trennen, einschalten und die Bluetooth-Taste drücken.
+3. Lautsprecher einschalten und die Soundcore-App schließen. Nur für den Weg ohne Gateway zusätzlich vom Handy trennen und die Bluetooth-Taste drücken.
 4. **Einstellungen > Geräte & Dienste > Integration hinzufügen > Soundcore Motion Boom**.
 
 ## Grenzen
 
 - **Einschalten geht nicht.** Ist der Lautsprecher aus, ist auch sein Bluetooth aus.
-- **Keine Tonausgabe.** Die Integration steuert nur. Für Musik und Sprachausgabe braucht es zusätzlich eine App (Add-on), zum Beispiel <https://github.com/dcybeldesign/ha-mpd-bluetooth-bridge>.
-- Solange Home Assistant verbunden ist, kann das Handy eventuell nicht verbinden, und der Lautsprecher schaltet sich eventuell nicht selbst aus. Dafür gibt es den Schalter „Verbindung“. Nach einem Neustart von Home Assistant ist er wieder an.
+- **Keine Tonausgabe.** Die Integration steuert nur, und Gateways übertragen grundsätzlich keinen Ton. Für Musik und Sprachausgabe braucht es Bluetooth direkt am Home-Assistant-Rechner und zusätzlich eine App (Add-on), zum Beispiel <https://github.com/dcybeldesign/ha-mpd-bluetooth-bridge>.
+- Solange Home Assistant verbunden ist, kann die Soundcore-App (bei klassischem Bluetooth auch das Handy) eventuell nicht verbinden, und der Lautsprecher schaltet sich eventuell nicht selbst aus. Dafür gibt es den Schalter „Verbindung“. Nach einem Neustart von Home Assistant ist er wieder an.
 - Was hinter „EQ 1“ bis „EQ 6“ steckt, ist für die Motion Boom nicht bekannt. Einfach durchhören.
 
 ## Wenn etwas nicht passt

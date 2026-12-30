@@ -2,12 +2,26 @@
   "config": {
     "step": {
       "user": {
-        "title": "Find speaker",
-        "description": "Turn the speaker on and press its Bluetooth button to enter pairing mode. Disconnect it from your phone first. The search takes up to 25 seconds."
+        "title": "Connection type",
+        "menu_options": {
+          "ble": "Via Bluetooth proxies (Bluetooth LE)",
+          "classic": "Via a Bluetooth adapter on the Home Assistant machine"
+        }
       },
       "select": {
         "title": "Select speaker",
         "description": "If the speaker is missing, you can type its Bluetooth address.",
+        "data": {
+          "address": "Speaker"
+        }
+      },
+      "classic": {
+        "title": "Find speaker",
+        "description": "Turn the speaker on and press its Bluetooth button to enter pairing mode. Disconnect it from your phone first. The search takes up to 25 seconds."
+      },
+      "ble": {
+        "title": "Select speaker",
+        "description": "Turn the speaker on and close the Soundcore app. If it is not listed, type its Bluetooth address.",
         "data": {
           "address": "Speaker"
         }
@@ -18,11 +32,13 @@
       "invalid_address": "This is not a valid address (example: AA:BB:CC:DD:EE:FF).",
       "not_found": "Speaker not found. Is it in pairing mode?",
       "pairing_failed": "Pairing failed. Restart pairing mode and try again.",
-      "no_devices": "No classic Bluetooth device found. Is the speaker in pairing mode, disconnected from your phone and close to the Home Assistant machine? ESPHome proxies are not sufficient. Submit to search again."
+      "no_devices": "No classic Bluetooth device found. Is the speaker in pairing mode, disconnected from your phone and close to the Home Assistant machine? ESPHome proxies are not sufficient. Submit to search again.",
+      "ble_failed": "Connection failed: {error}"
     },
     "abort": {
       "already_configured": "The speaker is already configured."
-    }
+    },
+    "flow_title": "{name}"
   },
   "options": {
     "step": {

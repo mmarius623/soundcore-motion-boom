@@ -2,12 +2,26 @@
   "config": {
     "step": {
       "user": {
-        "title": "Lautsprecher suchen",
-        "description": "Schalte den Lautsprecher ein und drücke seine Bluetooth-Taste, bis er im Kopplungsmodus ist. Trenne ihn vorher vom Handy. Die Suche dauert bis zu 25 Sekunden."
+        "title": "Verbindungsweg",
+        "menu_options": {
+          "ble": "Über Bluetooth-Gateways (Bluetooth LE)",
+          "classic": "Über Bluetooth direkt am Home-Assistant-Rechner"
+        }
       },
       "select": {
         "title": "Lautsprecher auswählen",
         "description": "Fehlt der Lautsprecher, kannst du seine Bluetooth-Adresse eintippen.",
+        "data": {
+          "address": "Lautsprecher"
+        }
+      },
+      "classic": {
+        "title": "Lautsprecher suchen",
+        "description": "Schalte den Lautsprecher ein und drücke seine Bluetooth-Taste, bis er im Kopplungsmodus ist. Trenne ihn vorher vom Handy. Die Suche dauert bis zu 25 Sekunden."
+      },
+      "ble": {
+        "title": "Lautsprecher auswählen",
+        "description": "Schalte den Lautsprecher ein und schließe die Soundcore-App. Fehlt er in der Liste, tippe seine Bluetooth-Adresse ein.",
         "data": {
           "address": "Lautsprecher"
         }
@@ -18,11 +32,13 @@
       "invalid_address": "Das ist keine gültige Adresse (Beispiel: AA:BB:CC:DD:EE:FF).",
       "not_found": "Lautsprecher nicht gefunden. Ist er im Kopplungsmodus?",
       "pairing_failed": "Kopplung fehlgeschlagen. Kopplungsmodus neu starten und noch einmal versuchen.",
-      "no_devices": "Kein Gerät mit klassischem Bluetooth gefunden. Ist die Box im Kopplungsmodus, vom Handy getrennt und nah am Home-Assistant-Rechner? ESPHome-Proxys reichen nicht aus. Zum erneuten Suchen auf Absenden tippen."
+      "no_devices": "Kein Gerät mit klassischem Bluetooth gefunden. Ist die Box im Kopplungsmodus, vom Handy getrennt und nah am Home-Assistant-Rechner? ESPHome-Proxys reichen nicht aus. Zum erneuten Suchen auf Absenden tippen.",
+      "ble_failed": "Verbindung fehlgeschlagen: {error}"
     },
     "abort": {
       "already_configured": "Der Lautsprecher ist bereits eingerichtet."
-    }
+    },
+    "flow_title": "{name}"
   },
   "options": {
     "step": {

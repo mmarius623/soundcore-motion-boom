@@ -10,17 +10,20 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from .bluez import BluezError, BluezManager
+from .bluez import BluezManager
 from .client import SoundcoreClient, SoundcoreError
 from .const import (
     CONF_MAX_VOLUME,
+    CONF_TRANSPORT,
     DEFAULT_MAX_VOLUME,
     DOMAIN,
     POLL_INTERVAL,
     RETRY_MAX,
     RETRY_MIN,
+    TRANSPORT_BLE,
 )
 from .protocol import SpeakerState
+from .transport import BleTransport, ClassicTransport, Transport, TransportError
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -50,8 +53,12 @@ class SoundcoreCoordinator(DataUpdateCoordinator[SpeakerState | None]):
         )
         self.address: str = entry.data[CONF_ADDRESS]
         self.max_volume: int = entry.options.get(CONF_MAX_VOLUME, DEFAULT_MAX_VOLUME)
-        self.bluez = get_bluez(hass)
-        self.client = SoundcoreClient(self.bluez, self.address, self._pushed)
+        transport: Transport
+        if entry.data.get(CONF_TRANSPORT) == TRANSPORT_BLE:
+            transport = BleTransport(hass, self.address, entry.title)
+        else:
+            transport = ClassicTransport(get_bluez(hass), self.address)
+        self.client = SoundcoreClient(transport, self._pushed)
         self.enabled = True
         self.firmware: str | None = None
         self.last_error: str | None = None
@@ -83,6 +90,8 @@ class SoundcoreCoordinator(DataUpdateCoordinator[SpeakerState | None]):
         try:
             if self.client.connected:
                 await self.client.refresh()
+            elif reason := self.client.transport.unreachable_reason():
+                self.last_error = reason
             elif time.monotonic() >= self._next_retry:
                 await self._connect()
         except SoundcoreError as err:
@@ -124,8 +133,8 @@ class SoundcoreCoordinator(DataUpdateCoordinator[SpeakerState | None]):
         self.client.close()
         self.async_set_updated_data(None)
         try:
-            await self.bluez.disconnect(self.address)
-        except BluezError as err:
+            await self.client.transport.release()
+        except TransportError as err:
             raise HomeAssistantError(f"Trennen fehlgeschlagen: {err}") from err
 
     async def async_command(self, command: Awaitable[None]) -> None:

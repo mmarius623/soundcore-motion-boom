@@ -4,7 +4,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
 from .const import DOMAIN
-from .coordinator import SoundcoreConfigEntry, SoundcoreCoordinator
+from .coordinator import SoundcoreConfigEntry, SoundcoreCoordinator, get_bluez
 
 PLATFORMS = [
     Platform.BINARY_SENSOR,
@@ -35,5 +35,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: SoundcoreConfigEntry) -
     coordinator.enabled = False
     coordinator.client.close()
     if not hass.config_entries.async_loaded_entries(DOMAIN):
-        coordinator.bluez.close()
+        get_bluez(hass).close()
     return True

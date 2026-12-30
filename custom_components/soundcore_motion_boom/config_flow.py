@@ -6,6 +6,8 @@ from typing import Any
 
 import voluptuous as vol
 
+from homeassistant.components import bluetooth
+from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.config_entries import (
     ConfigFlow,
     ConfigFlowResult,
@@ -16,13 +18,63 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from .bluez import BluezDevice, BluezError, DeviceNotFound
-from .const import CONF_MAX_VOLUME, DEFAULT_MAX_VOLUME, DOMAIN
+from .client import SoundcoreClient, SoundcoreError
+from .const import (
+    CONF_MAX_VOLUME,
+    CONF_TRANSPORT,
+    DEFAULT_MAX_VOLUME,
+    DOMAIN,
+    TRANSPORT_BLE,
+    TRANSPORT_CLASSIC,
+)
 from .coordinator import SoundcoreConfigEntry, get_bluez
+from .transport import BleTransport
 
 _LOGGER = logging.getLogger(__name__)
 
 SCAN_SECONDS = 25
+DEFAULT_NAME = "Soundcore Motion Boom"
+# Die Motion Boom meldet 0122f5da-..., andere Soundcore-Geräte z. B. 011cf5da-...
+SERVICE_SUFFIX = "f5da-0000-1000-8000-00805f9b34fb"
+MANUFACTURER_ID = 4102
 MAC = re.compile(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}")
+
+
+def _is_soundcore(info: BluetoothServiceInfoBleak) -> bool:
+    """Am Dienst erkennen; die Motion Boom sendet per LE keinen Namen."""
+    return "soundcore" in info.name.lower() or any(
+        uuid[4:] == SERVICE_SUFFIX for uuid in info.service_uuids
+    )
+
+
+def _classic_address(info: BluetoothServiceInfoBleak) -> str | None:
+    """Die klassische Adresse steht in den Herstellerdaten."""
+    data = info.manufacturer_data.get(MANUFACTURER_ID, b"")
+    return data[2:8].hex(":").upper() if len(data) == 8 else None
+
+
+def _name(info: BluetoothServiceInfoBleak | None) -> str:
+    """Name des Geräts oder der Modellname, wenn es keinen sendet."""
+    if info is None or info.name.upper().replace("-", ":") == info.address:
+        return DEFAULT_NAME
+    return info.name
+
+
+def _address_schema(
+    options: list[selector.SelectOptionDict], default: Any
+) -> vol.Schema:
+    """Auswahl mit freier Eingabe einer Adresse."""
+    return vol.Schema(
+        {
+            vol.Required(CONF_ADDRESS, default=default): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=options,
+                    custom_value=True,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            )
+        }
+    )
 
 
 class SoundcoreConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -32,6 +84,7 @@ class SoundcoreConfigFlow(ConfigFlow, domain=DOMAIN):
 
     def __init__(self) -> None:
         self._devices: dict[str, BluezDevice] = {}
+        self._discovered: str | None = None
 
     @staticmethod
     @callback
@@ -40,6 +93,86 @@ class SoundcoreConfigFlow(ConfigFlow, domain=DOMAIN):
         return SoundcoreOptions()
 
     async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Verbindungsweg wählen."""
+        return self.async_show_menu(step_id="user", menu_options=["ble", "classic"])
+
+    async def async_step_bluetooth(
+        self, discovery_info: BluetoothServiceInfoBleak
+    ) -> ConfigFlowResult:
+        """Home Assistant hat den Lautsprecher selbst entdeckt."""
+        await self.async_set_unique_id(discovery_info.address)
+        self._abort_if_unique_id_configured()
+        self._discovered = discovery_info.address
+        self.context["title_placeholders"] = {"name": _name(discovery_info)}
+        return await self.async_step_ble()
+
+    async def async_step_ble(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Gerät aus den Empfangsdaten der Gateways wählen."""
+        errors: dict[str, str] = {}
+        error = ""
+        infos = {
+            info.address: info
+            for info in bluetooth.async_discovered_service_info(
+                self.hass, connectable=False
+            )
+        }
+        if user_input is not None:
+            address = user_input[CONF_ADDRESS].strip().upper().replace("-", ":")
+            if not MAC.fullmatch(address):
+                errors[CONF_ADDRESS] = "invalid_address"
+            else:
+                # Wer die Adresse vom Handy oder Computer abliest, hat die klassische.
+                address = next(
+                    (i.address for i in infos.values() if _classic_address(i) == address),
+                    address,
+                )
+                await self.async_set_unique_id(address, raise_on_progress=False)
+                self._abort_if_unique_id_configured()
+                name = _name(infos.get(address))
+                transport = BleTransport(self.hass, address, name)
+                client = SoundcoreClient(transport, lambda: None)
+                try:
+                    await client.connect()
+                except SoundcoreError as err:
+                    error = str(err)
+                    errors["base"] = "ble_failed"
+                    _LOGGER.warning(
+                        "Verbindung zu %s fehlgeschlagen: %s; Dienste: %s",
+                        address,
+                        err,
+                        transport.details,
+                    )
+                else:
+                    client.close()
+                    return self.async_create_entry(
+                        title=name,
+                        data={CONF_ADDRESS: address, CONF_TRANSPORT: TRANSPORT_BLE},
+                    )
+
+        options = [
+            selector.SelectOptionDict(
+                value=info.address, label=f"{_name(info)} ({info.address})"
+            )
+            for info in sorted(infos.values(), key=lambda info: -info.rssi)
+            if _is_soundcore(info)
+        ]
+        default = (
+            user_input[CONF_ADDRESS]
+            if user_input
+            else self._discovered or (options[0]["value"] if options else vol.UNDEFINED)
+        )
+        return self.async_show_form(
+            step_id="ble",
+            data_schema=_address_schema(options, default),
+            errors=errors,
+            description_placeholders={"error": error},
+        )
+
+    async def async_step_classic(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Hinweis zum Kopplungsmodus zeigen, dann suchen."""
@@ -69,7 +202,7 @@ class SoundcoreConfigFlow(ConfigFlow, domain=DOMAIN):
                 if self._devices:
                     return await self.async_step_select()
                 errors["base"] = "no_devices"
-        return self.async_show_form(step_id="user", errors=errors)
+        return self.async_show_form(step_id="classic", errors=errors)
 
     async def async_step_select(
         self, user_input: dict[str, Any] | None = None
@@ -94,7 +227,11 @@ class SoundcoreConfigFlow(ConfigFlow, domain=DOMAIN):
                     errors["base"] = "pairing_failed"
                 else:
                     return self.async_create_entry(
-                        title=device.name, data={CONF_ADDRESS: address}
+                        title=device.name,
+                        data={
+                            CONF_ADDRESS: address,
+                            CONF_TRANSPORT: TRANSPORT_CLASSIC,
+                        },
                     )
 
         options = [
@@ -104,17 +241,7 @@ class SoundcoreConfigFlow(ConfigFlow, domain=DOMAIN):
         default = options[0]["value"] if options else vol.UNDEFINED
         return self.async_show_form(
             step_id="select",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(CONF_ADDRESS, default=default): selector.SelectSelector(
-                        selector.SelectSelectorConfig(
-                            options=options,
-                            custom_value=True,
-                            mode=selector.SelectSelectorMode.DROPDOWN,
-                        )
-                    )
-                }
-            ),
+            data_schema=_address_schema(options, default),
             errors=errors,
         )
 
