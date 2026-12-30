@@ -11,14 +11,21 @@ from .protocol import Frame, FrameReader, SpeakerState
 from .transport import Transport, TransportError
 
 ATTEMPTS = 3
+CONNECT_ATTEMPTS = 3
+RECONNECT_DELAY = 1.0
 SCAN_TIMEOUT = 0.5
 POWER_OFF_WAIT = 4
 VERIFY_DELAY = 0.3
+WRITE_RETRY_DELAY = 0.5
 REPLY_TIMEOUT = 1.0
 
 
 class SoundcoreError(Exception):
     """Der Lautsprecher ist nicht erreichbar oder antwortet nicht."""
+
+
+class ConnectionLost(SoundcoreError):
+    """Die Verbindung brach während der Anmeldung ab."""
 
 
 class SoundcoreClient:
@@ -54,27 +61,47 @@ class SoundcoreClient:
         return self._checksum
 
     async def connect(self) -> None:
-        """Kanal öffnen und Status lesen."""
+        """Kanal öffnen und Status lesen; nach einem Abbruch neu versuchen."""
         async with self._connect_lock:
             if self.connected:
                 return
-            self._reader = FrameReader()
             self.probe_log.clear()
-            try:
-                await self.transport.open(self._received, self._closed)
-            except TransportError as err:
-                raise SoundcoreError(str(err)) from err
-            self._open = True
-            try:
-                await self._handshake()
-            except BaseException:
-                self.close()
-                raise
+            for attempt in range(1, CONNECT_ATTEMPTS + 1):
+                try:
+                    await self._connect_once()
+                    return
+                except ConnectionLost as err:
+                    self.probe_log.append(f"Verbindung {attempt} abgebrochen: {err}")
+                    if attempt == CONNECT_ATTEMPTS:
+                        raise
+                    await asyncio.sleep(RECONNECT_DELAY)
+
+    async def _connect_once(self) -> None:
+        self._reader = FrameReader()
+        try:
+            await self.transport.open(self._received, self._closed)
+        except TransportError as err:
+            raise SoundcoreError(str(err)) from err
+        self._open = True
+        try:
+            await self._handshake()
+        except SoundcoreError as err:
+            lost = not self.connected
+            self.close()
+            if lost:
+                raise ConnectionLost(str(err)) from err
+            raise
+        except BaseException:
+            self.close()
+            raise
 
     async def _handshake(self) -> None:
         """Herausfinden, welche Abfragen und welche Schreibweise das Gerät versteht."""
         # Die Motion+ meldet alles auf 0101, die Motion Boom kennt nur Einzelabfragen.
-        for command in (protocol.CMD_STATE, protocol.CMD_VOLUME):
+        commands = [protocol.CMD_STATE, protocol.CMD_VOLUME]
+        if self.transport.single_queries:
+            commands.remove(protocol.CMD_STATE)
+        for command in commands:
             for confirm in self.transport.write_modes:
                 self.transport.confirm_writes = confirm
                 for checksum in (True, False):
@@ -206,6 +233,7 @@ class SoundcoreClient:
             packet = protocol.build_frame(command, body, checksum=self._checksum)
             future: asyncio.Future[Frame] = asyncio.get_running_loop().create_future()
             self._pending = (command, future)
+            error = f"Keine Antwort auf Befehl {command:04x}"
             try:
                 for _ in range(attempts):
                     if not self._open:
@@ -213,13 +241,18 @@ class SoundcoreClient:
                     try:
                         await self.transport.write(packet)
                     except TransportError as err:
-                        raise SoundcoreError(str(err)) from err
+                        error = str(err)
+                        if not self._open:
+                            raise SoundcoreError(error) from err
+                        # Ein einzelner GATT-Fehler muss nicht das Ende sein.
+                        await asyncio.sleep(WRITE_RETRY_DELAY)
+                        continue
                     done, _pending = await asyncio.wait(
                         [future], timeout=timeout or REPLY_TIMEOUT
                     )
                     if done:
                         return future.result()
-                raise SoundcoreError(f"Keine Antwort auf Befehl {command:04x}")
+                raise SoundcoreError(error)
             finally:
                 self._pending = None
                 future.cancel()

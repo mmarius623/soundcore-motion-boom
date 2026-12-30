@@ -18,6 +18,7 @@ from .const import (
     DEFAULT_MAX_VOLUME,
     DOMAIN,
     POLL_INTERVAL,
+    POWER_OFF_PAUSE,
     RETRY_MAX,
     RETRY_MIN,
     TRANSPORT_BLE,
@@ -152,5 +153,5 @@ class SoundcoreCoordinator(DataUpdateCoordinator[SpeakerState | None]):
 
     async def async_power_off(self) -> None:
         """Ausschalten und eine Weile nicht neu verbinden."""
-        self._next_retry = time.monotonic() + RETRY_MIN
+        self._next_retry = time.monotonic() + POWER_OFF_PAUSE
         await self.async_command(self.client.power_off())

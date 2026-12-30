@@ -21,6 +21,8 @@ _LOGGER = logging.getLogger(__name__)
 
 # Von anderen Soundcore-Geräten bekannt (Dienst 011cf5da-...)
 WRITE_UUID = "00007777-0000-1000-8000-00805f9b34fb"
+# Dienst der Motion Boom (A3118)
+MOTION_BOOM_SERVICE = "0122f5da-0000-1000-8000-00805f9b34fb"
 NOTIFY_UUID = "00008888-0000-1000-8000-00805f9b34fb"
 
 type DataCallback = Callable[[bytes], None]
@@ -40,6 +42,8 @@ class Transport(ABC):
         # BLE kennt Schreiben mit und ohne Bestätigung; der Client probiert beides.
         self.write_modes: tuple[bool, ...] = (True,)
         self.confirm_writes = True
+        # Das Gerät kennt sicher nur Einzelabfragen.
+        self.single_queries = False
 
     async def read_reply(self) -> bytes | None:
         """Antwortkanal direkt auslesen, wo das möglich ist."""
@@ -199,6 +203,7 @@ class BleTransport(Transport):
                 )
                 if name in properties
             )
+            self.single_queries = MOTION_BOOM_SERVICE in self.details["gatt"]
             self._notify_char = notify
             self._client = client
             await client.start_notify(notify, lambda _, data: on_data(bytes(data)))
