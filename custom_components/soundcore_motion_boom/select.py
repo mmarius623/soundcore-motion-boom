@@ -29,6 +29,12 @@ class AutoPowerOffSelect(SoundcoreEntity, SelectEntity):
         super().__init__(coordinator, "auto_power_off")
 
     @property
+    def available(self) -> bool:
+        """Nur, wenn das Gerät die Zeit meldet."""
+        data = self.coordinator.data
+        return super().available and data is not None and data.auto_power_off is not None
+
+    @property
     def current_option(self) -> str | None:
         """Eingestellte Minuten."""
         data = self.coordinator.data

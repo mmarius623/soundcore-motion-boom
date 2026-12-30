@@ -74,7 +74,7 @@ class SoundcoreCoordinator(DataUpdateCoordinator[SpeakerState | None]):
     def _current(self) -> SpeakerState | None:
         state = self.client.state
         if state is not None:
-            self.firmware = state.firmware
+            self.firmware = state.firmware or self.firmware
         elif self.client.connected and not self._warned_format:
             self._warned_format = True
             _LOGGER.warning(
@@ -113,6 +113,10 @@ class SoundcoreCoordinator(DataUpdateCoordinator[SpeakerState | None]):
         self.last_error = None
         if not self.enabled:  # währenddessen ausgeschaltet
             self.client.close()
+        elif self.client.simple and not self.client.scanned:
+            self.config_entry.async_create_background_task(
+                self.hass, self.client.scan(), "soundcore_motion_boom_scan"
+            )
 
     async def async_connect(self) -> None:
         """Auf Wunsch des Nutzers sofort verbinden."""

@@ -22,6 +22,10 @@ Einer von zwei Wegen:
 
 Getestet mit Home Assistant 2026.10.4.
 
+### Einzelmodus der Motion Boom
+
+Die Motion Boom beantwortet die Sammelabfrage der Motion+ nicht, sondern nur Einzelabfragen. Bestätigt ist bisher die Abfrage `0103`, die bei der Motion+ die Lautstärke meldet. EQ, Akku, Ladezustand und Abschaltzeit bleiben ohne Wert oder nicht verfügbar, bis ihre Befehle bekannt sind. Die Diagnosedaten enthalten unter `single_values` und `changes` alles, was die Box meldet.
+
 ## Installation
 
 1. In HACS über das Drei-Punkte-Menü **Benutzerdefinierte Repositories** öffnen, `https://github.com/mmarius623/soundcore-motion-boom` als Typ **Integration** hinzufügen und herunterladen. Ohne HACS: den Ordner `custom_components/soundcore_motion_boom` nach `/config/custom_components/` kopieren.

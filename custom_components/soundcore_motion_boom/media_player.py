@@ -54,12 +54,14 @@ class SoundcoreMediaPlayer(SoundcoreEntity, MediaPlayerEntity):
         """Bedienung nur anbieten, wenn der Status lesbar ist."""
         if self.coordinator.data is None:
             return MediaPlayerEntityFeature(0)
-        return (
+        features = (
             MediaPlayerEntityFeature.VOLUME_SET
             | MediaPlayerEntityFeature.VOLUME_STEP
-            | MediaPlayerEntityFeature.SELECT_SOUND_MODE
             | MediaPlayerEntityFeature.TURN_OFF
         )
+        if self.coordinator.data.eq_preset is not None:
+            features |= MediaPlayerEntityFeature.SELECT_SOUND_MODE
+        return features
 
     @property
     def volume_level(self) -> float | None:

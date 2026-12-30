@@ -34,7 +34,8 @@ class TransportError(Exception):
 class Transport(ABC):
     """Ein Kanal, der Bytes in beide Richtungen überträgt."""
 
-    def __init__(self) -> None:
+    def __init__(self, address: str) -> None:
+        self.address = address
         self.details: dict[str, Any] = {}
         # BLE kennt Schreiben mit und ohne Bestätigung; der Client probiert beides.
         self.write_modes: tuple[bool, ...] = (True,)
@@ -68,16 +69,15 @@ class ClassicTransport(Transport):
     """Klassisches Bluetooth über den Adapter am Home-Assistant-Rechner."""
 
     def __init__(self, bluez: BluezManager, address: str) -> None:
-        super().__init__()
+        super().__init__(address)
         self._bluez = bluez
-        self._address = address
         self._fd: int | None = None
         self._uuid = ""
 
     async def open(self, on_data: DataCallback, on_close: CloseCallback) -> None:
         """RFCOMM-Kanal öffnen."""
         try:
-            fd, self._uuid = await self._bluez.open_channel(self._address)
+            fd, self._uuid = await self._bluez.open_channel(self.address)
         except BluezError as err:
             raise TransportError(str(err)) from err
         os.set_blocking(fd, False)
@@ -121,7 +121,7 @@ class ClassicTransport(Transport):
     async def release(self) -> None:
         """Bluetooth ganz trennen, auch den Ton."""
         try:
-            await self._bluez.disconnect(self._address)
+            await self._bluez.disconnect(self.address)
         except BluezError as err:
             raise TransportError(str(err)) from err
 
@@ -130,9 +130,8 @@ class BleTransport(Transport):
     """Bluetooth LE über Home Assistant, also auch über ESPHome-Proxys."""
 
     def __init__(self, hass: HomeAssistant, address: str, name: str) -> None:
-        super().__init__()
+        super().__init__(address)
         self._hass = hass
-        self._address = address
         self._name = name
         self._client: BleakClient | None = None
         self._write_char: BleakGATTCharacteristic | None = None
@@ -142,11 +141,11 @@ class BleTransport(Transport):
     def unreachable_reason(self) -> str | None:
         """Prüfen, ob ein Gateway den Lautsprecher sieht und verbinden kann."""
         if bluetooth.async_ble_device_from_address(
-            self._hass, self._address, connectable=True
+            self._hass, self.address, connectable=True
         ):
             return None
         if bluetooth.async_address_present(
-            self._hass, self._address, connectable=False
+            self._hass, self.address, connectable=False
         ):
             return "Kein Gateway in Reichweite kann Verbindungen aufbauen"
         return "Kein Gateway empfängt den Lautsprecher"
@@ -170,7 +169,7 @@ class BleTransport(Transport):
             client = await establish_connection(
                 BleakClientWithServiceCache,
                 bluetooth.async_ble_device_from_address(
-                    self._hass, self._address, connectable=True
+                    self._hass, self.address, connectable=True
                 ),
                 self._name,
                 disconnected,

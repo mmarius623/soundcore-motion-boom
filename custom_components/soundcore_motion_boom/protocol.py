@@ -19,9 +19,10 @@ HEADER_LEN = 9
 MAX_FRAME_LEN = 1024
 
 CMD_STATE = 0x0101
-CMD_BATTERY_LEVEL = 0x0103
+# Bei Kopfhörern der Akku, bei der Motion+ nachweislich die Lautstärke
+CMD_VOLUME = 0x0103
 CMD_BATTERY_CHARGING = 0x0104
-CMD_DEVICE_INFO = 0x0109
+CMD_EQ_PRESET = 0x0201
 CMD_SET_VOLUME = 0x0181
 CMD_SET_AUTO_POWER_OFF = 0x0183
 CMD_POWER_OFF = 0x0185
@@ -29,6 +30,12 @@ CMD_SET_EQ_PRESET = 0x0281
 
 EQ_PRESET_COUNT = 6
 BATTERY_STEPS = 5
+# Reine Leseabfragen (Bit 7 des zweiten Bytes ist 0), die verwandte Geräte kennen.
+SCAN_COMMANDS = (
+    *(0x0102, 0x0104, 0x0105, 0x0106, 0x0107, 0x0108, 0x0109),
+    *(0x0110, 0x0111, 0x0112, 0x0113, 0x0114),
+    *(0x0201, 0x0202, 0x0205, 0x0206, 0x0208, 0x0209, 0x0211, 0x0213),
+)
 # Minuten -> Wert im Protokoll
 AUTO_POWER_OFF = {5: 1, 10: 2, 30: 3, 60: 4}
 
@@ -52,13 +59,13 @@ class Frame:
 class SpeakerState:
     """Status des Lautsprechers."""
 
-    battery_level: int | None
-    charging: bool
     volume: int
-    auto_power_off: int | None
-    firmware: str
-    serial: str
-    eq_preset: int | None
+    battery_level: int | None = None
+    charging: bool | None = None
+    auto_power_off: int | None = None
+    firmware: str | None = None
+    serial: str | None = None
+    eq_preset: int | None = None
 
     @property
     def battery_percent(self) -> int | None:
@@ -112,8 +119,12 @@ class FrameReader:
             )
 
 
-def redact(data: bytes) -> str:
-    """Hex-Darstellung, in der die Seriennummer (lange Zeichenkette) fehlt."""
+def redact(data: bytes, address: str = "") -> str:
+    """Hex-Darstellung ohne Seriennummer und Bluetooth-Adresse."""
+    # Klassische und LE-Adresse unterscheiden sich nur im ersten Byte.
+    if tail := bytes.fromhex(address.replace(":", ""))[1:]:
+        for secret in (tail, tail[::-1]):
+            data = data.replace(secret, b"*" * len(secret))
     # Firmware "12.34" direkt davor bleibt stehen.
     return re.sub(
         rb"(\.\d\d)?([0-9A-Za-z]{8,})",

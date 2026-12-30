@@ -26,7 +26,7 @@ async def async_get_config_entry_diagnostics(
         "last_error": (coordinator.last_error or "").replace(
             coordinator.address, "**"
         ),
-        "state_body_hex": redact(client.last_state_body)
+        "state_body_hex": redact(client.last_state_body, coordinator.address)
         if client.last_state_body
         else None,
         "state": {
@@ -39,6 +39,11 @@ async def async_get_config_entry_diagnostics(
         }
         if state
         else None,
+        "single_values": {
+            f"{command:04x}": redact(body, coordinator.address)
+            for command, body in client.values.items()
+        },
+        "changes": list(client.changes),
         "probe_log": client.probe_log,
         "recent_raw": list(client.recent_raw),
         "recent_frames": [

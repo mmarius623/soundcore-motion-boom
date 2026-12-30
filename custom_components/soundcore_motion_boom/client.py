@@ -4,12 +4,16 @@ import asyncio
 from collections import deque
 from collections.abc import Callable
 from dataclasses import replace
+import time
 
 from . import protocol
 from .protocol import Frame, FrameReader, SpeakerState
 from .transport import Transport, TransportError
 
 ATTEMPTS = 3
+SCAN_TIMEOUT = 0.5
+POWER_OFF_WAIT = 4
+VERIFY_DELAY = 0.3
 REPLY_TIMEOUT = 1.0
 
 
@@ -33,6 +37,10 @@ class SoundcoreClient:
         self.last_state_body: bytes | None = None
         self.recent_raw: deque[str] = deque(maxlen=20)
         self.probe_log: list[str] = []
+        self.simple = False
+        self.scanned = False
+        self.values: dict[int, bytes] = {}
+        self.changes: deque[str] = deque(maxlen=50)
         self.recent_frames: deque[tuple[int, int]] = deque(maxlen=20)
 
     @property
@@ -64,41 +72,73 @@ class SoundcoreClient:
                 raise
 
     async def _handshake(self) -> None:
-        """Herausfinden, welche Schreibweise das Gerät versteht."""
-        for confirm in self.transport.write_modes:
-            self.transport.confirm_writes = confirm
-            for checksum in (False, True):
-                self._checksum = checksum
-                try:
-                    frame = await self._request(protocol.CMD_STATE, attempts=2)
-                except SoundcoreError as err:
-                    if not self.connected:
-                        raise
-                    self._note(confirm, checksum, str(err))
-                    continue
-                self._checksum = protocol.uses_checksum(frame)
-                self._apply_state(frame)
-                return
-        await self._probe()
-        raise SoundcoreError("Verbunden, aber keine Antwort auf die Statusabfrage")
-
-    async def _probe(self) -> None:
-        """Mit weiteren reinen Leseabfragen Daten für die Fehlersuche sammeln."""
-        for command in (protocol.CMD_BATTERY_LEVEL, protocol.CMD_DEVICE_INFO):
+        """Herausfinden, welche Abfragen und welche Schreibweise das Gerät versteht."""
+        # Die Motion+ meldet alles auf 0101, die Motion Boom kennt nur Einzelabfragen.
+        for command in (protocol.CMD_STATE, protocol.CMD_VOLUME):
             for confirm in self.transport.write_modes:
                 self.transport.confirm_writes = confirm
-                for checksum in (False, True):
+                for checksum in (True, False):
                     self._checksum = checksum
                     try:
-                        await self._request(command, attempts=1)
-                        result = "Antwort"
+                        frame = await self._request(command, attempts=1)
                     except SoundcoreError as err:
                         if not self.connected:
                             raise
-                        result = str(err)
-                    self._note(confirm, checksum, f"{command:04x}: {result}")
+                        self._note(confirm, checksum, str(err))
+                        continue
+                    self.simple = command == protocol.CMD_VOLUME
+                    if self.simple:
+                        self._checksum = frame.sum_matches
+                        self._apply_volume(self._strip(frame))
+                    else:
+                        self._checksum = protocol.uses_checksum(frame)
+                        self._apply_state(frame)
+                    return
         if (data := await self.transport.read_reply()) is not None:
-            self.probe_log.append(f"Direkt gelesen: {protocol.redact(data) or 'leer'}")
+            self.probe_log.append(f"Direkt gelesen: {self._redact(data) or 'leer'}")
+        raise SoundcoreError("Verbunden, aber keine Antwort auf die Statusabfrage")
+
+    def _redact(self, data: bytes) -> str:
+        return protocol.redact(data, self.transport.address)
+
+    async def scan(self) -> None:
+        """Einmalig per Leseabfrage prüfen, was das Gerät noch meldet."""
+        if self.scanned:
+            return
+        self.scanned = True
+        for command in protocol.SCAN_COMMANDS:
+            try:
+                await self._read(command, attempts=1, timeout=SCAN_TIMEOUT)
+            except SoundcoreError:
+                if not self.connected:
+                    self.scanned = False
+                    return
+        self._on_change()
+
+    async def _read(
+        self, command: int, attempts: int = ATTEMPTS, timeout: float | None = None
+    ) -> None:
+        """Einzelwert lesen und Änderungen für die Diagnose festhalten."""
+        body = self._strip(await self._request(command, b"", attempts, timeout))
+        old = self.values.get(command)
+        if old is not None and old != body:
+            self.changes.append(
+                f"{time.strftime('%H:%M:%S')} {command:04x}:"
+                f" {self._redact(old)} -> {self._redact(body)}"
+            )
+        self.values[command] = body
+        if command == protocol.CMD_VOLUME:
+            self._apply_volume(body)
+        elif command == protocol.CMD_EQ_PRESET and self.state and len(body) == 1:
+            self.state = replace(self.state, eq_preset=body[0])
+
+    def _apply_volume(self, body: bytes) -> None:
+        if len(body) != 1:
+            return
+        if self.state is None:
+            self.state = SpeakerState(volume=body[0])
+        else:
+            self.state = replace(self.state, volume=body[0])
 
     def _note(self, confirm: bool, checksum: bool, text: str) -> None:
         self.probe_log.append(
@@ -123,7 +163,7 @@ class SoundcoreClient:
         self._on_change()
 
     def _received(self, data: bytes) -> None:
-        self.recent_raw.append(protocol.redact(data))
+        self.recent_raw.append(self._redact(data))
         for frame in self._reader.feed(data):
             self._handle(frame)
 
@@ -140,11 +180,9 @@ class SoundcoreClient:
             self._apply_state(frame)
         elif self.state is None or len(body) != 1:
             return
-        elif frame.command == protocol.CMD_BATTERY_LEVEL:
-            if body[0] > protocol.BATTERY_STEPS:
-                return
-            self.state = replace(self.state, battery_level=body[0])
-        elif frame.command == protocol.CMD_BATTERY_CHARGING:
+        elif frame.command == protocol.CMD_VOLUME:
+            self._apply_volume(body)
+        elif frame.command == protocol.CMD_BATTERY_CHARGING and not self.simple:
             self.state = replace(self.state, charging=body[0] == 1)
         else:
             return
@@ -158,7 +196,11 @@ class SoundcoreClient:
         self.state = protocol.parse_state(self.last_state_body)
 
     async def _request(
-        self, command: int, body: bytes = b"", attempts: int = ATTEMPTS
+        self,
+        command: int,
+        body: bytes = b"",
+        attempts: int = ATTEMPTS,
+        timeout: float | None = None,
     ) -> Frame:
         async with self._lock:
             packet = protocol.build_frame(command, body, checksum=self._checksum)
@@ -173,7 +215,7 @@ class SoundcoreClient:
                     except TransportError as err:
                         raise SoundcoreError(str(err)) from err
                     done, _pending = await asyncio.wait(
-                        [future], timeout=REPLY_TIMEOUT
+                        [future], timeout=timeout or REPLY_TIMEOUT
                     )
                     if done:
                         return future.result()
@@ -184,19 +226,48 @@ class SoundcoreClient:
 
     async def refresh(self) -> None:
         """Status neu lesen."""
-        self._apply_state(await self._request(protocol.CMD_STATE))
+        if not self.simple:
+            self._apply_state(await self._request(protocol.CMD_STATE))
+            return
+        await self._read(protocol.CMD_VOLUME)
+        for command in list(self.values):
+            if command != protocol.CMD_VOLUME:
+                await self._read(command)
 
     async def _set(self, command: int, value: int) -> None:
         # Unbekanntes Statusformat heißt: Das Gerät versteht evtl. auch die
         # Befehle anders. Dann lieber nichts senden.
         if self.state is None:
             raise SoundcoreError("Status nicht lesbar, Befehl nicht gesendet")
-        await self._request(command, bytes([value]))
-        await self.refresh()
+        if not self.simple:
+            await self._request(command, bytes([value]))
+            await self.refresh()
+            return
+        try:
+            await self._request(command, bytes([value]), attempts=1)
+        except SoundcoreError:
+            # Ohne Bestätigung entscheidet das Zurücklesen.
+            if not self.connected:
+                raise
+
+    async def _verify(self, command: int, value: int) -> None:
+        """Im Einzelmodus zurücklesen, ob der Wert übernommen wurde."""
+        if not self.simple:
+            return
+        for _ in range(3):
+            await self._read(command)
+            if self.values[command] == bytes([value]):
+                return
+            await asyncio.sleep(VERIFY_DELAY)
+        raise SoundcoreError(
+            f"Der Lautsprecher hat den Wert {value} nicht übernommen,"
+            f" er meldet {self._redact(self.values[command])}"
+        )
 
     async def set_volume(self, level: int) -> None:
         """Lautstärke in Gerätestufen setzen."""
         await self._set(protocol.CMD_SET_VOLUME, level)
+        await self._verify(protocol.CMD_VOLUME, level)
 
     async def set_auto_power_off(self, minutes: int) -> None:
         """Abschaltzeit setzen."""
@@ -207,15 +278,22 @@ class SoundcoreClient:
     async def set_eq_preset(self, preset: int) -> None:
         """EQ-Voreinstellung wählen."""
         await self._set(protocol.CMD_SET_EQ_PRESET, preset)
+        await self._verify(protocol.CMD_EQ_PRESET, preset)
 
     async def power_off(self) -> None:
         """Lautsprecher ausschalten."""
         if self.state is None:
             raise SoundcoreError("Status nicht lesbar, Befehl nicht gesendet")
         try:
-            await self._request(protocol.CMD_POWER_OFF)
+            await self._request(protocol.CMD_POWER_OFF, attempts=1 if self.simple else 3)
         except SoundcoreError:
             # Trennt das Gerät, bevor es bestätigt, hat es sich ausgeschaltet.
-            if self.connected:
+            if self.connected and not self.simple:
                 raise
+        if self.simple:
+            deadline = time.monotonic() + POWER_OFF_WAIT
+            while self.connected:
+                if time.monotonic() > deadline:
+                    raise SoundcoreError("Der Lautsprecher hat sich nicht ausgeschaltet")
+                await asyncio.sleep(0.1)
         self.close()
