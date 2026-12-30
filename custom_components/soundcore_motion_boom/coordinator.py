@@ -1,6 +1,6 @@
 """Hält die Verbindung und verteilt den Status an die Entitäten."""
 
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 import logging
 import time
 
@@ -11,7 +11,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .bluez import BluezManager
-from .client import SoundcoreClient, SoundcoreError
+from .client import ConnectionLost, SoundcoreClient, SoundcoreError
 from .const import (
     CONF_MAX_VOLUME,
     CONF_TRANSPORT,
@@ -27,6 +27,9 @@ from .protocol import SpeakerState
 from .transport import BleTransport, ClassicTransport, Transport, TransportError
 
 _LOGGER = logging.getLogger(__name__)
+
+# So oft wird ohne Wartezeit neu verbunden, bis eine Verbindung einmal hält.
+QUICK_RECONNECTS = 3
 
 type SoundcoreConfigEntry = ConfigEntry[SoundcoreCoordinator]
 
@@ -65,10 +68,24 @@ class SoundcoreCoordinator(DataUpdateCoordinator[SpeakerState | None]):
         self.last_error: str | None = None
         self._retry_delay = RETRY_MIN
         self._next_retry = 0.0
+        self._quick_reconnects = 0
         self._warned_format = False
 
     @callback
     def _pushed(self) -> None:
+        if (
+            not self.client.connected
+            and self.enabled
+            and self.data is not None
+            and self._quick_reconnects < QUICK_RECONNECTS
+            and time.monotonic() >= self._next_retry
+        ):
+            # Kurzer Abbruch: letzten Stand behalten und sofort neu verbinden.
+            self._quick_reconnects += 1
+            self.config_entry.async_create_background_task(
+                self.hass, self.async_refresh(), "soundcore_motion_boom_reconnect"
+            )
+            return
         self.async_set_updated_data(self._current())
 
     @callback
@@ -91,6 +108,7 @@ class SoundcoreCoordinator(DataUpdateCoordinator[SpeakerState | None]):
         try:
             if self.client.connected:
                 await self.client.refresh()
+                self._quick_reconnects = 0
             elif reason := self.client.transport.unreachable_reason():
                 self.last_error = reason
             elif time.monotonic() >= self._next_retry:
@@ -142,11 +160,20 @@ class SoundcoreCoordinator(DataUpdateCoordinator[SpeakerState | None]):
         except TransportError as err:
             raise HomeAssistantError(f"Trennen fehlgeschlagen: {err}") from err
 
-    async def async_command(self, command: Awaitable[None]) -> None:
-        """Befehl ausführen und den neuen Status verteilen."""
+    async def async_command(self, command: Callable[[], Awaitable[None]]) -> None:
+        """Befehl ausführen, bei Verbindungsabbruch einmal wiederholen."""
         try:
-            await command
+            try:
+                if not self.client.connected:
+                    await self._connect()
+                await command()
+            except ConnectionLost:
+                if not self.enabled:
+                    raise
+                await self._connect()
+                await command()
         except SoundcoreError as err:
+            self.last_error = str(err)
             raise HomeAssistantError(f"Befehl fehlgeschlagen: {err}") from err
         finally:
             self.async_set_updated_data(self._current())
@@ -154,4 +181,10 @@ class SoundcoreCoordinator(DataUpdateCoordinator[SpeakerState | None]):
     async def async_power_off(self) -> None:
         """Ausschalten und eine Weile nicht neu verbinden."""
         self._next_retry = time.monotonic() + POWER_OFF_PAUSE
-        await self.async_command(self.client.power_off())
+        try:
+            await self.client.power_off()
+        except SoundcoreError as err:
+            self._next_retry = 0.0
+            raise HomeAssistantError(f"Ausschalten fehlgeschlagen: {err}") from err
+        finally:
+            self.async_set_updated_data(self._current())

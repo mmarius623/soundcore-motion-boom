@@ -45,5 +45,5 @@ class AutoPowerOffSelect(SoundcoreEntity, SelectEntity):
     async def async_select_option(self, option: str) -> None:
         """Zeit setzen."""
         await self.coordinator.async_command(
-            self.coordinator.client.set_auto_power_off(int(option))
+            lambda: self.coordinator.client.set_auto_power_off(int(option))
         )

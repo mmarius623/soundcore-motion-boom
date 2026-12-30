@@ -25,7 +25,7 @@ class SoundcoreError(Exception):
 
 
 class ConnectionLost(SoundcoreError):
-    """Die Verbindung brach während der Anmeldung ab."""
+    """Die Verbindung brach ab, der Befehl kam evtl. nicht an."""
 
 
 class SoundcoreClient:
@@ -45,7 +45,10 @@ class SoundcoreClient:
         self.recent_raw: deque[str] = deque(maxlen=20)
         self.probe_log: list[str] = []
         self.simple = False
-        self.scanned = False
+        self._scan_queue = deque(protocol.SCAN_COMMANDS)
+        self._opened_at = 0.0
+        self._last_command = 0
+        self.drops: deque[str] = deque(maxlen=20)
         self.values: dict[int, bytes] = {}
         self.changes: deque[str] = deque(maxlen=50)
         self.recent_frames: deque[tuple[int, int]] = deque(maxlen=20)
@@ -83,6 +86,7 @@ class SoundcoreClient:
         except TransportError as err:
             raise SoundcoreError(str(err)) from err
         self._open = True
+        self._opened_at = time.monotonic()
         try:
             await self._handshake()
         except SoundcoreError as err:
@@ -128,18 +132,21 @@ class SoundcoreClient:
     def _redact(self, data: bytes) -> str:
         return protocol.redact(data, self.transport.address)
 
+    @property
+    def scanned(self) -> bool:
+        """Ob alle Leseabfragen einmal gestellt wurden."""
+        return not self._scan_queue
+
     async def scan(self) -> None:
-        """Einmalig per Leseabfrage prüfen, was das Gerät noch meldet."""
-        if self.scanned:
-            return
-        self.scanned = True
-        for command in protocol.SCAN_COMMANDS:
+        """Per Leseabfrage prüfen, was das Gerät noch meldet."""
+        while self._scan_queue and self.connected:
+            # Vorher entfernen: Trennt das Gerät bei einer Abfrage, darf sie sich
+            # nach dem Neuverbinden nicht wiederholen.
+            command = self._scan_queue.popleft()
             try:
                 await self._read(command, attempts=1, timeout=SCAN_TIMEOUT)
             except SoundcoreError:
-                if not self.connected:
-                    self.scanned = False
-                    return
+                continue
         self._on_change()
 
     async def _read(
@@ -182,10 +189,14 @@ class SoundcoreClient:
         self._open = False
         self.state = None
         if self._pending is not None and not self._pending[1].done():
-            self._pending[1].set_exception(SoundcoreError("Verbindung getrennt"))
+            self._pending[1].set_exception(ConnectionLost("Verbindung getrennt"))
 
     def _closed(self) -> None:
         """Die Gegenseite hat getrennt."""
+        self.drops.append(
+            f"{time.strftime('%H:%M:%S')} nach {time.monotonic() - self._opened_at:.0f} s,"
+            f" letzter Befehl {self._last_command:04x}"
+        )
         self._reset()
         self._on_change()
 
@@ -233,17 +244,19 @@ class SoundcoreClient:
             packet = protocol.build_frame(command, body, checksum=self._checksum)
             future: asyncio.Future[Frame] = asyncio.get_running_loop().create_future()
             self._pending = (command, future)
+            self._last_command = command
             error = f"Keine Antwort auf Befehl {command:04x}"
             try:
                 for _ in range(attempts):
                     if not self._open:
-                        raise SoundcoreError("Nicht verbunden")
+                        raise ConnectionLost("Nicht verbunden")
                     try:
                         await self.transport.write(packet)
                     except TransportError as err:
                         error = str(err)
-                        if not self._open:
-                            raise SoundcoreError(error) from err
+                        # Auch wenn schon neu verbunden ist: Der Abbruch steht hier.
+                        if future.done() or not self._open:
+                            raise ConnectionLost(error) from err
                         # Ein einzelner GATT-Fehler muss nicht das Ende sein.
                         await asyncio.sleep(WRITE_RETRY_DELAY)
                         continue
@@ -278,10 +291,10 @@ class SoundcoreClient:
             return
         try:
             await self._request(command, bytes([value]), attempts=1)
+        except ConnectionLost:
+            raise
         except SoundcoreError:
-            # Ohne Bestätigung entscheidet das Zurücklesen.
-            if not self.connected:
-                raise
+            pass  # Ohne Bestätigung entscheidet das Zurücklesen.
 
     async def _verify(self, command: int, value: int) -> None:
         """Im Einzelmodus zurücklesen, ob der Wert übernommen wurde."""

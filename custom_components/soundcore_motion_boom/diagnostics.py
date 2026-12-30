@@ -43,6 +43,8 @@ async def async_get_config_entry_diagnostics(
             f"{command:04x}": redact(body, coordinator.address)
             for command, body in client.values.items()
         },
+        "drops": list(client.drops),
+        "scan_finished": client.scanned,
         "changes": list(client.changes),
         "probe_log": client.probe_log,
         "recent_raw": list(client.recent_raw),

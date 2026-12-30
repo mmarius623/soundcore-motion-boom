@@ -33,7 +33,9 @@ class ConnectionSwitch(SoundcoreEntity, SwitchEntity):
     @property
     def is_on(self) -> bool:
         """Ob verbunden."""
-        return self.coordinator.client.connected
+        return (
+            self.coordinator.client.connected or self.coordinator.data is not None
+        )
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Verbinden."""

@@ -45,7 +45,7 @@ class SoundcoreMediaPlayer(SoundcoreEntity, MediaPlayerEntity):
     @property
     def state(self) -> MediaPlayerState:
         """An, sobald der Lautsprecher verbunden ist."""
-        if self.coordinator.client.connected:
+        if self.coordinator.client.connected or self.coordinator.data is not None:
             return MediaPlayerState.ON
         return MediaPlayerState.OFF
 
@@ -81,12 +81,16 @@ class SoundcoreMediaPlayer(SoundcoreEntity, MediaPlayerEntity):
     async def async_set_volume_level(self, volume: float) -> None:
         """Lautstärke setzen."""
         level = round(volume * self.coordinator.max_volume)
-        await self.coordinator.async_command(self.coordinator.client.set_volume(level))
+        await self.coordinator.async_command(
+            lambda: self.coordinator.client.set_volume(level)
+        )
 
     async def async_select_sound_mode(self, sound_mode: str) -> None:
         """EQ-Voreinstellung wählen."""
         await self.coordinator.async_command(
-            self.coordinator.client.set_eq_preset(SOUND_MODES.index(sound_mode))
+            lambda: self.coordinator.client.set_eq_preset(
+                SOUND_MODES.index(sound_mode)
+            )
         )
 
     async def async_turn_off(self) -> None:
