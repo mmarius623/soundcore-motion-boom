@@ -35,7 +35,11 @@ class SoundcoreMediaPlayer(SoundcoreEntity, MediaPlayerEntity):
 
     def __init__(self, coordinator: SoundcoreCoordinator) -> None:
         super().__init__(coordinator, "speaker")
-        self._attr_volume_step = 1 / coordinator.max_volume
+
+    @property
+    def volume_step(self) -> float:
+        """Eine Gerätestufe."""
+        return 1 / self.coordinator.max_volume
 
     @property
     def available(self) -> bool:
@@ -55,10 +59,10 @@ class SoundcoreMediaPlayer(SoundcoreEntity, MediaPlayerEntity):
         if self.coordinator.data is None:
             return MediaPlayerEntityFeature(0)
         features = (
-            MediaPlayerEntityFeature.VOLUME_SET
-            | MediaPlayerEntityFeature.VOLUME_STEP
-            | MediaPlayerEntityFeature.TURN_OFF
+            MediaPlayerEntityFeature.VOLUME_SET | MediaPlayerEntityFeature.VOLUME_STEP
         )
+        if not self.coordinator.client.simple:
+            features |= MediaPlayerEntityFeature.TURN_OFF
         if self.coordinator.data.eq_preset is not None:
             features |= MediaPlayerEntityFeature.SELECT_SOUND_MODE
         return features

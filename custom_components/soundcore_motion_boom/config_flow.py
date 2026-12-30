@@ -260,7 +260,8 @@ class SoundcoreOptions(OptionsFlowWithReload):
             return self.async_create_entry(
                 data={CONF_MAX_VOLUME: int(user_input[CONF_MAX_VOLUME])}
             )
-        current = self.config_entry.options.get(CONF_MAX_VOLUME, DEFAULT_MAX_VOLUME)
+        coordinator = getattr(self.config_entry, "runtime_data", None)
+        current = coordinator.max_volume if coordinator else DEFAULT_MAX_VOLUME
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(

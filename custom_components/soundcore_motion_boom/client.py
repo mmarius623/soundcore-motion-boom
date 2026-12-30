@@ -14,7 +14,6 @@ ATTEMPTS = 3
 CONNECT_ATTEMPTS = 3
 RECONNECT_DELAY = 1.0
 SCAN_TIMEOUT = 0.5
-POWER_OFF_WAIT = 4
 VERIFY_DELAY = 0.3
 WRITE_RETRY_DELAY = 0.5
 REPLY_TIMEOUT = 1.0
@@ -102,7 +101,7 @@ class SoundcoreClient:
     async def _handshake(self) -> None:
         """Herausfinden, welche Abfragen und welche Schreibweise das Gerät versteht."""
         # Die Motion+ meldet alles auf 0101, die Motion Boom kennt nur Einzelabfragen.
-        commands = [protocol.CMD_STATE, protocol.CMD_VOLUME]
+        commands = [protocol.CMD_STATE, protocol.CMD_SINGLE_VOLUME]
         if self.transport.single_queries:
             commands.remove(protocol.CMD_STATE)
         for command in commands:
@@ -117,7 +116,7 @@ class SoundcoreClient:
                             raise
                         self._note(confirm, checksum, str(err))
                         continue
-                    self.simple = command == protocol.CMD_VOLUME
+                    self.simple = command == protocol.CMD_SINGLE_VOLUME
                     if self.simple:
                         self._checksum = frame.sum_matches
                         self._apply_volume(self._strip(frame))
@@ -161,10 +160,13 @@ class SoundcoreClient:
                 f" {self._redact(old)} -> {self._redact(body)}"
             )
         self.values[command] = body
-        if command == protocol.CMD_VOLUME:
+        self._apply_single(command, body)
+
+    def _apply_single(self, command: int, body: bytes) -> None:
+        if command == protocol.CMD_SINGLE_VOLUME:
             self._apply_volume(body)
-        elif command == protocol.CMD_EQ_PRESET and self.state and len(body) == 1:
-            self.state = replace(self.state, eq_preset=body[0])
+        elif command == protocol.CMD_SINGLE_BATTERY and self.state and len(body) == 1:
+            self.state = replace(self.state, battery_level=body[0])
 
     def _apply_volume(self, body: bytes) -> None:
         if len(body) != 1:
@@ -218,9 +220,11 @@ class SoundcoreClient:
             self._apply_state(frame)
         elif self.state is None or len(body) != 1:
             return
-        elif frame.command == protocol.CMD_VOLUME:
+        elif self.simple:
+            self._apply_single(frame.command, body)
+        elif frame.command == protocol.CMD_VOLUME_NOTICE:
             self._apply_volume(body)
-        elif frame.command == protocol.CMD_BATTERY_CHARGING and not self.simple:
+        elif frame.command == protocol.CMD_BATTERY_CHARGING:
             self.state = replace(self.state, charging=body[0] == 1)
         else:
             return
@@ -275,9 +279,9 @@ class SoundcoreClient:
         if not self.simple:
             self._apply_state(await self._request(protocol.CMD_STATE))
             return
-        await self._read(protocol.CMD_VOLUME)
+        await self._read(protocol.CMD_SINGLE_VOLUME)
         for command in list(self.values):
-            if command != protocol.CMD_VOLUME:
+            if command != protocol.CMD_SINGLE_VOLUME:
                 await self._read(command)
 
     async def _set(self, command: int, value: int) -> None:
@@ -297,9 +301,7 @@ class SoundcoreClient:
             pass  # Ohne Bestätigung entscheidet das Zurücklesen.
 
     async def _verify(self, command: int, value: int) -> None:
-        """Im Einzelmodus zurücklesen, ob der Wert übernommen wurde."""
-        if not self.simple:
-            return
+        """Zurücklesen, ob der Wert übernommen wurde."""
         for _ in range(3):
             await self._read(command)
             if self.values[command] == bytes([value]):
@@ -312,34 +314,38 @@ class SoundcoreClient:
 
     async def set_volume(self, level: int) -> None:
         """Lautstärke in Gerätestufen setzen."""
-        await self._set(protocol.CMD_SET_VOLUME, level)
-        await self._verify(protocol.CMD_VOLUME, level)
+        if self.simple:
+            await self._set(protocol.CMD_SINGLE_SET_VOLUME, level)
+            await self._verify(protocol.CMD_SINGLE_VOLUME, level)
+        else:
+            await self._set(protocol.CMD_SET_VOLUME, level)
 
     async def set_auto_power_off(self, minutes: int) -> None:
         """Abschaltzeit setzen."""
+        self._require_full_mode()
         await self._set(
             protocol.CMD_SET_AUTO_POWER_OFF, protocol.AUTO_POWER_OFF[minutes]
         )
 
     async def set_eq_preset(self, preset: int) -> None:
         """EQ-Voreinstellung wählen."""
+        self._require_full_mode()
         await self._set(protocol.CMD_SET_EQ_PRESET, preset)
-        await self._verify(protocol.CMD_EQ_PRESET, preset)
 
     async def power_off(self) -> None:
         """Lautsprecher ausschalten."""
+        self._require_full_mode()
         if self.state is None:
             raise SoundcoreError("Status nicht lesbar, Befehl nicht gesendet")
         try:
-            await self._request(protocol.CMD_POWER_OFF, attempts=1 if self.simple else 3)
+            await self._request(protocol.CMD_POWER_OFF)
         except SoundcoreError:
             # Trennt das Gerät, bevor es bestätigt, hat es sich ausgeschaltet.
-            if self.connected and not self.simple:
+            if self.connected:
                 raise
-        if self.simple:
-            deadline = time.monotonic() + POWER_OFF_WAIT
-            while self.connected:
-                if time.monotonic() > deadline:
-                    raise SoundcoreError("Der Lautsprecher hat sich nicht ausgeschaltet")
-                await asyncio.sleep(0.1)
         self.close()
+
+    def _require_full_mode(self) -> None:
+        """Befehle der Motion+ nicht an Geräte senden, die sie anders verstehen."""
+        if self.simple:
+            raise SoundcoreError("Der Befehl ist für dieses Gerät noch nicht bekannt")

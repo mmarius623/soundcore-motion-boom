@@ -23,7 +23,7 @@ from .const import (
     RETRY_MIN,
     TRANSPORT_BLE,
 )
-from .protocol import SpeakerState
+from .protocol import SINGLE_MAX_VOLUME, SpeakerState
 from .transport import BleTransport, ClassicTransport, Transport, TransportError
 
 _LOGGER = logging.getLogger(__name__)
@@ -56,7 +56,6 @@ class SoundcoreCoordinator(DataUpdateCoordinator[SpeakerState | None]):
             update_interval=POLL_INTERVAL,
         )
         self.address: str = entry.data[CONF_ADDRESS]
-        self.max_volume: int = entry.options.get(CONF_MAX_VOLUME, DEFAULT_MAX_VOLUME)
         transport: Transport
         if entry.data.get(CONF_TRANSPORT) == TRANSPORT_BLE:
             transport = BleTransport(hass, self.address, entry.title)
@@ -70,6 +69,12 @@ class SoundcoreCoordinator(DataUpdateCoordinator[SpeakerState | None]):
         self._next_retry = 0.0
         self._quick_reconnects = 0
         self._warned_format = False
+
+    @property
+    def max_volume(self) -> int:
+        """Stufe bei voller Lautstärke."""
+        default = SINGLE_MAX_VOLUME if self.client.simple else DEFAULT_MAX_VOLUME
+        return self.config_entry.options.get(CONF_MAX_VOLUME, default)
 
     @callback
     def _pushed(self) -> None:
@@ -164,11 +169,14 @@ class SoundcoreCoordinator(DataUpdateCoordinator[SpeakerState | None]):
         """Befehl ausführen, bei Verbindungsabbruch einmal wiederholen."""
         try:
             try:
-                if not self.client.connected:
+                if self.client.state is None:
+                    # Wartet auch, falls gerade im Hintergrund verbunden wird.
                     await self._connect()
                 await command()
             except ConnectionLost:
-                if not self.enabled:
+                # Im Einzelmodus nicht wiederholen: Trennt der Lautsprecher wegen
+                # des Befehls, würde es nur noch einmal passieren.
+                if not self.enabled or self.client.simple:
                     raise
                 await self._connect()
                 await command()
@@ -176,7 +184,9 @@ class SoundcoreCoordinator(DataUpdateCoordinator[SpeakerState | None]):
             self.last_error = str(err)
             raise HomeAssistantError(f"Befehl fehlgeschlagen: {err}") from err
         finally:
-            self.async_set_updated_data(self._current())
+            # Nach einem Abbruch meldet sich das Neuverbinden mit dem neuen Stand.
+            if self.client.connected and self.client.state is not None:
+                self.async_set_updated_data(self._current())
 
     async def async_power_off(self) -> None:
         """Ausschalten und eine Weile nicht neu verbinden."""

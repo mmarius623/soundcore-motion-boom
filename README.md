@@ -24,7 +24,7 @@ Getestet mit Home Assistant 2026.10.4.
 
 ### Einzelmodus der Motion Boom
 
-Die Motion Boom beantwortet die Sammelabfrage der Motion+ nicht, sondern nur Einzelabfragen. Bestätigt ist bisher die Abfrage `0103`, die bei der Motion+ die Lautstärke meldet. EQ, Akku, Ladezustand und Abschaltzeit bleiben ohne Wert oder nicht verfügbar, bis ihre Befehle bekannt sind. Die Diagnosedaten enthalten unter `single_values` und `changes` alles, was die Box meldet.
+Die Motion Boom beantwortet die Sammelabfrage der Motion+ nicht, sondern nur Einzelabfragen. Die Befehle für Akku (`0102`) und Lautstärke (`0109` lesen, `0188` setzen) sind von ähnlich aufgebauten Lautsprechern (Tronsmart Mirtune C3 Plus, Tribit StormBox Micro 2) abgeleitet. Ausschalten, EQ, Ladezustand und Abschaltzeit sind bei der Motion Boom noch gesperrt oder ohne Wert, weil ihre Befehle nicht bekannt sind. Die Diagnosedaten zeigen unter `single_values`, `changes` und `drops`, was die Box meldet und wann sie trennt.
 
 ## Installation
 
@@ -54,4 +54,4 @@ Die Motion Boom beantwortet die Sammelabfrage der Motion+ nicht, sondern nur Ein
 
 ## Quelle
 
-Die Protokollkenntnisse stammen aus [OpenSCQ30](https://github.com/Oppzippy/OpenSCQ30). Kein offizielles Anker-Produkt.
+Die Protokollkenntnisse stammen aus [OpenSCQ30](https://github.com/Oppzippy/OpenSCQ30) und aus Geräteberichten im Projekt [PairFree](https://github.com/Omega-Destroyer/PairFree). Kein offizielles Anker-Produkt.

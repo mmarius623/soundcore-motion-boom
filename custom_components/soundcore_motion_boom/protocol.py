@@ -20,9 +20,8 @@ MAX_FRAME_LEN = 1024
 
 CMD_STATE = 0x0101
 # Bei Kopfhörern der Akku, bei der Motion+ nachweislich die Lautstärke
-CMD_VOLUME = 0x0103
+CMD_VOLUME_NOTICE = 0x0103
 CMD_BATTERY_CHARGING = 0x0104
-CMD_EQ_PRESET = 0x0201
 CMD_SET_VOLUME = 0x0181
 CMD_SET_AUTO_POWER_OFF = 0x0183
 CMD_POWER_OFF = 0x0185
@@ -30,11 +29,17 @@ CMD_SET_EQ_PRESET = 0x0281
 
 EQ_PRESET_COUNT = 6
 BATTERY_STEPS = 5
-# Reine Leseabfragen (Bit 7 des zweiten Bytes ist 0), die verwandte Geräte kennen.
+# Einzelabfragen der Motion Boom. Vorbild sind Lautsprecher mit gleichem Aufbau:
+# Tronsmart Mirtune C3 Plus (gleiche Nummern) und Tribit StormBox Micro 2 (gleiche
+# Nummern in Gruppe 02, dort ist 0288 das Setzen der Lautstärke zu 0209).
+# 0181 darf hier nie gesendet werden: Die Motion Boom trennt daraufhin.
+CMD_SINGLE_BATTERY = 0x0102
+CMD_SINGLE_VOLUME = 0x0109
+CMD_SINGLE_SET_VOLUME = 0x0188
+SINGLE_MAX_VOLUME = 31
 SCAN_COMMANDS = (
-    *(0x0102, 0x0104, 0x0105, 0x0106, 0x0107, 0x0108, 0x0109),
-    *(0x0110, 0x0111, 0x0112, 0x0113, 0x0114),
-    *(0x0201, 0x0202, 0x0205, 0x0206, 0x0208, 0x0209, 0x0211, 0x0213),
+    *(CMD_SINGLE_BATTERY, 0x0103, 0x0104, 0x0105, 0x0106),
+    *(0x0108, CMD_SINGLE_VOLUME, 0x0111, 0x0113),
 )
 # Minuten -> Wert im Protokoll
 AUTO_POWER_OFF = {5: 1, 10: 2, 30: 3, 60: 4}
@@ -69,10 +74,13 @@ class SpeakerState:
 
     @property
     def battery_percent(self) -> int | None:
-        """Akku in Prozent (das Gerät meldet nur 0 bis 5)."""
+        """Akku in Prozent (die Motion+ meldet nur 0 bis 5)."""
         if self.battery_level is None:
             return None
-        return self.battery_level * 100 // BATTERY_STEPS
+        if self.battery_level <= BATTERY_STEPS:
+            return self.battery_level * 100 // BATTERY_STEPS
+        # Manche Lautsprecher melden stattdessen direkt Prozent.
+        return self.battery_level if 10 < self.battery_level <= 100 else None
 
 
 def build_frame(command: int, body: bytes = b"", *, checksum: bool = False) -> bytes:
